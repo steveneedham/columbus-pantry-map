@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Columbus PantryMap — Micropantries, Blessing Boxes & Community Fridges</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<style>
+  :root{
+    --pantry:#0e7c66; --blessing:#7c3aed; --fridge:#e8590c;
+    --bg:#f6f4ef; --card:#ffffff; --ink:#22292f; --muted:#6b7280;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--ink);height:100vh;display:flex;flex-direction:column;overflow:hidden}
+  header{padding:14px 18px 10px;background:var(--card);border-bottom:1px solid #e5e1d8;z-index:1000}
+  header h1{font-size:19px;font-weight:700}
+  header p{font-size:12.5px;color:var(--muted);margin-top:2px}
+  .controls{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px}
+  .chip{border:1.5px solid #d8d3c8;background:#fff;border-radius:999px;padding:5px 12px;font-size:12.5px;cursor:pointer;display:flex;align-items:center;gap:6px;user-select:none;transition:all .15s}
+  .chip .dot{width:10px;height:10px;border-radius:50%}
+  .chip.off{opacity:.38;filter:grayscale(.7)}
+  .chip .n{font-weight:700}
+  #search{flex:1;min-width:150px;max-width:280px;padding:6px 12px;border:1.5px solid #d8d3c8;border-radius:999px;font-size:13px;outline:none;background:#fff}
+  #search:focus{border-color:var(--pantry)}
+  #locate{border:1.5px solid #d8d3c8;background:#fff;border-radius:999px;padding:5px 12px;font-size:12.5px;cursor:pointer}
+  #locate:hover{border-color:var(--pantry)}
+  main{flex:1;display:flex;min-height:0}
+  #map{flex:1;min-width:0}
+  aside{width:320px;background:var(--card);border-left:1px solid #e5e1d8;overflow-y:auto;flex-shrink:0}
+  aside .count{padding:10px 14px;font-size:12px;color:var(--muted);border-bottom:1px solid #eee;position:sticky;top:0;background:var(--card)}
+  .item{padding:10px 14px;border-bottom:1px solid #f0ede6;cursor:pointer;display:flex;gap:9px;align-items:flex-start}
+  .item:hover{background:#faf8f3}
+  .item .dot{width:10px;height:10px;border-radius:50%;margin-top:4px;flex-shrink:0}
+  .item .nm{font-size:13.5px;font-weight:600;line-height:1.3}
+  .item .sub{font-size:11.5px;color:var(--muted);margin-top:2px}
+  footer{padding:7px 18px;background:var(--card);border-top:1px solid #e5e1d8;font-size:11px;color:var(--muted)}
+  footer a{color:var(--pantry)}
+  .popup h3{font-size:14.5px;margin-bottom:3px}
+  .popup .cat{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.05em}
+  .popup .note{font-size:12.5px;margin:6px 0;color:#444}
+  .popup .links{display:flex;gap:10px;margin-top:6px;font-size:12.5px}
+  .leaflet-popup-content{margin:12px 14px}
+  @media(max-width:760px){
+    aside{display:none}
+    header h1{font-size:16px}
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>Columbus PantryMap</h1>
+  <p>Little free pantries, blessing boxes &amp; community fridges across Central Ohio — take what you need, leave what you can.</p>
+  <div class="controls">
+    <div class="chip" data-cat="pantry"><span class="dot" style="background:var(--pantry)"></span>Little Free Pantries <span class="n" id="n-pantry"></span></div>
+    <div class="chip" data-cat="blessing"><span class="dot" style="background:var(--blessing)"></span>Blessing Boxes <span class="n" id="n-blessing"></span></div>
+    <div class="chip" data-cat="fridge"><span class="dot" style="background:var(--fridge)"></span>Community Fridges <span class="n" id="n-fridge"></span></div>
+    <input id="search" type="text" placeholder="Search by name or area…">
+    <button id="locate">📍 Near me</button>
+  </div>
+</header>
+<main>
+  <div id="map"></div>
+  <aside><div class="count" id="count"></div><div id="list"></div></aside>
+</main>
+<footer>
+  Inspired by UW's <a href="https://www.washington.edu/news/2026/05/08/little-free-pantry-micropantry-community-fridge-pilot-app/" target="_blank">PantryMap pilot</a>.
+  Data: <a href="https://mapping.littlefreepantry.org/" target="_blank">Mini Pantry Movement</a> ·
+  <a href="https://columbusblessingboxes.com/box-locations" target="_blank">Columbus Blessing Boxes Project</a> ·
+  <a href="https://bexley.org/freedge/" target="_blank">Bexley Freedge</a> — compiled July 2026. Stock varies; locations may change.
+</footer>
+<script>
+// name, lat, lng, cat, note, link
+const DATA = [
+ // ---- Little Free Pantries (Mini Pantry Movement — mapping.littlefreepantry.org) ----
+ ["LINPACT Little Free Pantry",40.0891349,-83.0458707,"pantry","Worthington / Linworth area","https://mapping.littlefreepantry.org/pantry/5820"],
+ ["Magnolia Pantry",39.956846,-82.9797028,"pantry","South Side","https://mapping.littlefreepantry.org/pantry/5125"],
+ ["Commons At Olentangy Neighborhood Free Pantry",40.0553639,-83.0376938,"pantry","Clintonville / Olentangy","https://mapping.littlefreepantry.org/pantry/4560"],
+ ["Southside Baptist Church Pantry",39.9288405,-82.996068,"pantry","South Side — also a Blessing Box site","https://mapping.littlefreepantry.org/pantry/4270"],
+ ["The Spoiled Royals in Columbus",40.0920548,-82.9481786,"pantry","Westerville area","https://mapping.littlefreepantry.org/pantry/4213"],
+ ["Pop-up Pantry — Delaware",40.2422262,-83.1316473,"pantry","4780 S Section Line Rd, Delaware","https://mapping.littlefreepantry.org/pantry/4070"],
+ ["The Journey Galena — Little Food Pantry",40.2169602,-82.8797928,"pantry","Galena","https://mapping.littlefreepantry.org/pantry/3902"],
+ ["Faith Lutheran Little Free Pantry",39.9575627,-82.8998569,"pantry","Whitehall area","https://mapping.littlefreepantry.org/pantry/3500"],
+ ["Adopt Ohio Blessing Box",39.947596,-83.1350169,"blessing","West Side / Hilltop","https://mapping.littlefreepantry.org/pantry/3323"],
+ ["Mayfair Street Pantry",39.9690942,-82.9113056,"pantry","Whitehall / Mayfair","https://mapping.littlefreepantry.org/pantry/3275"],
+ ["French Run Pantry",39.9594087,-82.7986615,"pantry","Reynoldsburg","https://mapping.littlefreepantry.org/pantry/3267"],
+ ["Temple Israel Columbus Little Free Pantry",39.9720299,-82.9185142,"pantry","Near East / Bexley border","https://mapping.littlefreepantry.org/pantry/3239"],
+ ["Columbus Blessing Boxes Project — Summit View Rd",40.1309426,-83.078206,"blessing","Powell / Summit View","https://mapping.littlefreepantry.org/pantry/2619"],
+ ["Wings of Victory Church LFP",39.9369228,-82.9062191,"pantry","Southeast Columbus","https://mapping.littlefreepantry.org/pantry/2127"],
+ ["St. Andrew's Anglican Church Blessing Box",40.1714478,-82.9907676,"blessing","Lewis Center","https://mapping.littlefreepantry.org/pantry/1974"],
+ ["Free Food Pantry (Cooke Rd area)",40.028321,-82.968796,"pantry","North Linden","https://mapping.littlefreepantry.org/pantry/1935"],
+ ["Franklin Park Conservatory Free Little Farmstand",39.9631409,-82.9512906,"pantry","Franklin Park — fresh produce farmstand","https://mapping.littlefreepantry.org/pantry/1633"],
+ ["Lefty's (3051 Hamilton Ave)",40.0285602,-82.9780869,"pantry","North Linden","https://mapping.littlefreepantry.org/pantry/1565"],
+ ["Pearl's Pantry",39.9500786,-82.9860594,"pantry","Merion Village","https://mapping.littlefreepantry.org/pantry/1380"],
+ ["Little Free Pantry (Main St)",39.9555734,-82.9438539,"pantry","Near East Side","https://mapping.littlefreepantry.org/pantry/1377"],
+ ["Amlin United Methodist Church Little Free Pantry",40.0754003,-83.1854568,"pantry","Amlin / Dublin","https://mapping.littlefreepantry.org/pantry/1373"],
+ ["West Broad Nazarene Little Free Food Pantry",39.9491882,-83.1998714,"pantry","West Broad / Galloway","https://mapping.littlefreepantry.org/pantry/845"],
+ ["Little Free 614 Pantry",39.9821545,-83.0129262,"pantry","W 2nd Ave & Delaware Ave — Victorian Village / Short North","https://mapping.littlefreepantry.org/pantry/802"],
+ ["Southside Supply Station (165 Delray Rd)",39.9106763,-82.9908305,"pantry","Far South Side","https://mapping.littlefreepantry.org/pantry/676"],
+ ["Montrose Pantry",39.9563616,-82.9304929,"pantry","Montrose Elementary, Bexley","https://mapping.littlefreepantry.org/pantry/175"],
+ // ---- Community Fridges ----
+ ["Bexley Freedge",39.9818194,-82.9312819,"fridge","2691 Delmar Dr, Bexley 43209 — outdoor fridge & freezer + pantry, open 24/7","https://bexley.org/freedge/"],
+ ["Auntie V's Corner of Kindness",39.9485933,-82.9799451,"fridge","758 Ann St, 43206 — community fridge, freezer & pantry","https://mapping.littlefreepantry.org/pantry/2175"],
+ // ---- Columbus Blessing Boxes Project (columbusblessingboxes.com) ----
+ ["Friends of the Little Free Pantry (Eastmoor)",39.9571867,-82.9156771,"blessing","East Side","https://columbusblessingboxes.com/box-locations"],
+ ["Friends of the Little Free Pantry",39.9484304,-82.9452308,"blessing","Driving Park area","https://columbusblessingboxes.com/box-locations"],
+ ["Westerville Estates",40.1313588,-82.8370854,"blessing","Westerville","https://columbusblessingboxes.com/box-locations"],
+ ["The Eastside Mission Church",40.3069795,-83.0555604,"blessing","Delaware","https://columbusblessingboxes.com/box-locations"],
+ ["4th Street Farm",39.991266,-82.999671,"blessing","Italian Village / Weinland Park","https://columbusblessingboxes.com/box-locations"],
+ ["YouthBuild Columbus Community School",39.9885761,-82.9884164,"blessing","Milo-Grogan area","https://columbusblessingboxes.com/box-locations"],
+ ["Andrews House",40.2999313,-83.0698239,"blessing","Delaware","https://columbusblessingboxes.com/box-locations"],
+ ["7378 Basil Western Rd",39.842058,-82.730993,"blessing","Canal Winchester","https://columbusblessingboxes.com/box-locations"],
+ ["West Rich Street & Martin Avenue",39.9547128,-83.0234499,"blessing","Franklinton","https://columbusblessingboxes.com/box-locations"],
+ ["Summit Rd SW & Cleveland Rd SW",39.9984754,-82.7518622,"blessing","Pataskala","https://columbusblessingboxes.com/box-locations"],
+ ["350 E Broad St (Pataskala)",40.0064158,-82.6641954,"blessing","Pataskala","https://columbusblessingboxes.com/box-locations"],
+ ["1180 Waggoner Rd",39.9597976,-82.7927243,"blessing","Reynoldsburg","https://columbusblessingboxes.com/box-locations"],
+ ["10 Maple Dr (Johnstown)",40.0900485,-82.6136512,"blessing","Johnstown","https://columbusblessingboxes.com/box-locations"],
+ ["6601 Bartlett Rd",39.9510395,-82.82009,"blessing","Reynoldsburg / Etna","https://columbusblessingboxes.com/box-locations"],
+ ["137 E Winter St (Delaware)",40.3000283,-83.0611177,"blessing","Delaware","https://columbusblessingboxes.com/box-locations"],
+ ["621 W Broad St (Pataskala)",39.9998648,-82.691079,"blessing","Pataskala","https://columbusblessingboxes.com/box-locations"],
+ ["Degenhart Park",39.850133,-82.8931546,"blessing","Groveport","https://columbusblessingboxes.com/box-locations"],
+ ["80 N Market St (Canal Winchester)",39.8041994,-82.807352,"blessing","Canal Winchester","https://columbusblessingboxes.com/box-locations"],
+ ["559 N Cassingham Rd",39.9816478,-82.9296094,"blessing","Bexley","https://columbusblessingboxes.com/box-locations"],
+ ["4081 Main St (Hilliard)",40.0352681,-83.1583884,"blessing","Hilliard","https://columbusblessingboxes.com/box-locations"],
+ ["The City Church — Reynoldsburg",39.9515237,-82.7713773,"blessing","Reynoldsburg","https://columbusblessingboxes.com/box-locations"],
+ ["Stewart Alternative Elementary",39.9425224,-82.9954359,"blessing","Merion Village / Schumacher Pl","https://columbusblessingboxes.com/box-locations"],
+ ["300 S Walnut St (Baltimore)",39.8435627,-82.6025211,"blessing","Baltimore, OH","https://columbusblessingboxes.com/box-locations"],
+ ["108 S Cypress Ave",39.956595,-83.028549,"blessing","Franklinton","https://columbusblessingboxes.com/box-locations"],
+ ["904 E Main St (Lancaster)",39.713273,-82.5831145,"blessing","Lancaster","https://columbusblessingboxes.com/box-locations"],
+ ["94 Long St (Ashville)",39.7151127,-82.9531384,"blessing","Ashville","https://columbusblessingboxes.com/box-locations"],
+ ["South Bloomfield Elementary",40.3551639,-82.7641675,"blessing","Sparta / Bloomfield","https://columbusblessingboxes.com/box-locations"],
+ ["1545 Cross Creeks Blvd",39.9195485,-82.7843439,"blessing","Pickerington","https://columbusblessingboxes.com/box-locations"],
+ ["224 Elm St (West Jefferson)",39.8985904,-83.4465556,"blessing","West Jefferson","https://columbusblessingboxes.com/box-locations"],
+ ["7 W Henderson Rd",40.0511476,-83.0206312,"blessing","Clintonville","https://columbusblessingboxes.com/box-locations"],
+ ["80 W Columbus St (Canal Winchester)",39.8418136,-82.8084944,"blessing","Canal Winchester","https://columbusblessingboxes.com/box-locations"],
+ ["Baltimore Police Department",39.8458197,-82.6055657,"blessing","Baltimore, OH","https://columbusblessingboxes.com/box-locations"],
+ ["1021 Wager St",39.9429378,-82.9819208,"blessing","South Side","https://columbusblessingboxes.com/box-locations"],
+ ["6135 Rings Rd (Dublin)",40.0800531,-83.1562317,"blessing","Dublin","https://columbusblessingboxes.com/box-locations"],
+ ["Vineyard Christian Fellowship",39.8914992,-83.1212952,"blessing","Grove City area","https://columbusblessingboxes.com/box-locations"],
+ ["424 Gender Rd (Canal Winchester)",39.834533,-82.828515,"blessing","Canal Winchester","https://columbusblessingboxes.com/box-locations"],
+ ["7692 Busey Rd",39.8584309,-82.7357468,"blessing","Canal Winchester","https://columbusblessingboxes.com/box-locations"],
+ ["3022 Howey Rd",40.0274114,-82.9831469,"blessing","North Linden","https://columbusblessingboxes.com/box-locations"],
+ ["991 Allison Dr (Obetz)",39.8863792,-82.9722182,"blessing","Obetz","https://columbusblessingboxes.com/box-locations"],
+ ["1220 Bethel Rd",40.064304,-83.052094,"blessing","Northwest Columbus","https://columbusblessingboxes.com/box-locations"],
+ ["3400 Calumet St",40.0324977,-83.0075594,"blessing","Clintonville","https://columbusblessingboxes.com/box-locations"],
+ ["323 S Broad St (Lancaster)",39.7105986,-82.6023944,"blessing","Lancaster","https://columbusblessingboxes.com/box-locations"],
+ ["100 W Cherry St (Sunbury)",40.2433592,-82.8615316,"blessing","Sunbury","https://columbusblessingboxes.com/box-locations"],
+ ["Dublin Community Church",40.0990458,-83.1160272,"blessing","Dublin","https://columbusblessingboxes.com/box-locations"],
+ ["102 E Main St (Mt. Gilead area)",40.5005965,-82.8939128,"blessing","Morrow County","https://columbusblessingboxes.com/box-locations"],
+ ["100 N Boundary St (Cardington)",40.557797,-82.8624195,"blessing","Cardington","https://columbusblessingboxes.com/box-locations"],
+ ["Johnsville Fire Station",40.6214103,-82.6606805,"blessing","Johnsville","https://columbusblessingboxes.com/box-locations"],
+ ["19 S Main St (Mt. Gilead)",40.400321,-82.8111868,"blessing","Mt. Gilead","https://columbusblessingboxes.com/box-locations"],
+ ["150 Township Rd 209 (Marengo)",40.3571353,-82.7787624,"blessing","Marengo","https://columbusblessingboxes.com/box-locations"],
+ ["229 OH-61 (Sunbury/Marengo)",40.3625914,-82.8300463,"blessing","OH-61 corridor","https://columbusblessingboxes.com/box-locations"],
+ ["Vessel Community Church",40.5315693,-82.8322152,"blessing","Morrow County","https://columbusblessingboxes.com/box-locations"],
+ ["North Woodbury Alliance Church",40.5859794,-82.6614948,"blessing","North Woodbury","https://columbusblessingboxes.com/box-locations"],
+ ["8 W Main St (Fredericktown area)",40.3946417,-82.7015723,"blessing","Knox/Morrow border","https://columbusblessingboxes.com/box-locations"],
+ ["254 Agler Rd (Gahanna)",40.0194324,-82.8870469,"blessing","Gahanna","https://columbusblessingboxes.com/box-locations"],
+ ["5170 Winchester Southern Rd",39.8121522,-82.8201764,"blessing","Canal Winchester / Stoutsville Rd","https://columbusblessingboxes.com/box-locations"],
+ ["1660 Lattimer Dr",39.9416188,-82.8666282,"blessing","East Columbus","https://columbusblessingboxes.com/box-locations"],
+ ["2585 Howey Rd",40.0181951,-82.9844066,"blessing","North Linden","https://columbusblessingboxes.com/box-locations"],
+ ["269 Martin Ave",39.9538723,-83.0235286,"blessing","Franklinton","https://columbusblessingboxes.com/box-locations"],
+ ["76 Center St (Carroll)",39.7989069,-82.7018534,"blessing","Carroll","https://columbusblessingboxes.com/box-locations"],
+ ["280 Evergreen Terrace",39.9463124,-83.1322514,"blessing","West Side","https://columbusblessingboxes.com/box-locations"],
+ ["3228 Noe Bixby Rd",39.9099005,-82.8643233,"blessing","Southeast Columbus","https://columbusblessingboxes.com/box-locations"],
+ ["Morse Rd & Cherry Bottom Rd",40.056223,-82.886066,"blessing","Gahanna","https://columbusblessingboxes.com/box-locations"],
+ ["1875 Tamarack Cir N",40.0767244,-82.9677559,"blessing","Forest Park / Tamarack","https://columbusblessingboxes.com/box-locations"]
+];
+
+const COLORS = {pantry:"#0e7c66", blessing:"#7c3aed", fridge:"#e8590c"};
+const LABELS = {pantry:"Little Free Pantry", blessing:"Blessing Box", fridge:"Community Fridge"};
+
+const map = L.map("map").setView([39.9832, -82.9988], 10);
+L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",{
+  attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors', maxZoom:19
+}).addTo(map);
+
+const active = {pantry:true, blessing:true, fridge:true};
+let q = "";
+const markers = DATA.map((d,i)=>{
+  const [name,lat,lng,cat,note,link] = d;
+  const m = L.circleMarker([lat,lng],{radius:8,color:"#fff",weight:1.5,fillColor:COLORS[cat],fillOpacity:.92});
+  m.bindPopup(`<div class="popup">
+    <div class="cat" style="color:${COLORS[cat]}">${LABELS[cat]}</div>
+    <h3>${name}</h3>
+    <div class="note">${note}</div>
+    <div class="links">
+      <a href="https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}" target="_blank">Directions</a>
+      <a href="${link}" target="_blank">Details</a>
+    </div></div>`);
+  return m;
+});
+
+const listEl = document.getElementById("list");
+function refresh(){
+  let counts={pantry:0,blessing:0,fridge:0}, shown=0;
+  listEl.innerHTML="";
+  DATA.forEach((d,i)=>{
+    const [name,lat,lng,cat,note] = d;
+    const match = active[cat] && (q==="" || (name+" "+note).toLowerCase().includes(q));
+    if(active[cat]) counts[cat]++;
+    if(match){
+      if(!map.hasLayer(markers[i])) markers[i].addTo(map);
+      shown++;
+      const div=document.createElement("div");
+      div.className="item";
+      div.innerHTML=`<span class="dot" style="background:${COLORS[cat]}"></span><div><div class="nm">${name}</div><div class="sub">${note}</div></div>`;
+      div.onclick=()=>{map.setView([lat,lng],15);markers[i].openPopup();};
+      listEl.appendChild(div);
+    } else if(map.hasLayer(markers[i])) map.removeLayer(markers[i]);
+  });
+  document.getElementById("count").textContent = shown+" locations shown";
+}
+// counts per category (static totals)
+const totals={pantry:0,blessing:0,fridge:0};
+DATA.forEach(d=>totals[d[3]]++);
+document.getElementById("n-pantry").textContent="("+totals.pantry+")";
+document.getElementById("n-blessing").textContent="("+totals.blessing+")";
+document.getElementById("n-fridge").textContent="("+totals.fridge+")";
+
+document.querySelectorAll(".chip").forEach(c=>{
+  c.onclick=()=>{const cat=c.dataset.cat;active[cat]=!active[cat];c.classList.toggle("off",!active[cat]);refresh();};
+});
+document.getElementById("search").addEventListener("input",e=>{q=e.target.value.trim().toLowerCase();refresh();});
+document.getElementById("locate").onclick=()=>{
+  if(!navigator.geolocation){alert("Geolocation not supported");return;}
+  navigator.geolocation.getCurrentPosition(p=>{
+    const {latitude:la,longitude:lo}=p.coords;
+    L.circleMarker([la,lo],{radius:7,fillColor:"#2563eb",fillOpacity:1,color:"#fff",weight:2}).addTo(map).bindPopup("You are here");
+    map.setView([la,lo],13);
+  },()=>alert("Couldn't get your location."));
+};
+refresh();
+</script>
+</body>
+</html>
